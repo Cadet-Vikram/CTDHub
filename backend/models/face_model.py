@@ -6,6 +6,7 @@ Uses DeepFace ArcFace: no NVIDIA, no Visual Studio, no insightface compilation.
 import asyncio
 import json
 import logging
+from pathlib import Path
 from typing import List, Optional, Tuple
 
 import numpy as np
@@ -18,15 +19,9 @@ class FaceDetector:
         self._model = None
 
     def load(self):
-        try:
-            from mtcnn import MTCNN
-
-            self._model = MTCNN()
-            logger.info("  MTCNN detector loaded")
-        except Exception:
-            # OpenCV Haar cascade - always available with opencv-python-headless
-            self._model = "opencv"
-            logger.info("  OpenCV detector loaded (MTCNN unavailable)")
+        # OpenCV runs on both x86 and Arm VMs without loading TensorFlow.
+        self._model = "opencv"
+        logger.info("  OpenCV detector loaded")
 
     def detect(self, image: np.ndarray) -> List[dict]:
         if self._model == "opencv":
@@ -76,45 +71,29 @@ class EmbeddingExtractor:
         self._model = None
 
     def load(self):
-        # Try custom trained ArcFace first.
+        # Never silently use a mock embedding in production: it would produce
+        # invalid face matches when the custom checkpoint is missing or invalid.
         try:
-            import os
-            import sys
-
             import torch
+            from models.custom_arcface import FaceEmbeddingNet
 
-            ckpt_path = "checkpoints/arcface_custom.pth"
-            if os.path.exists(ckpt_path):
-                sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../ml/training"))
-                from train_arcface import FaceEmbeddingNet
+            checkpoint_path = Path(__file__).resolve().parent.parent / "checkpoints" / "arcface_custom.pth"
+            if not checkpoint_path.is_file():
+                raise FileNotFoundError(f"Custom checkpoint is missing: {checkpoint_path}")
 
-                ckpt = torch.load(ckpt_path, map_location="cpu")
-                self._model = FaceEmbeddingNet("resnet50", 512, pretrained=False)
-                self._model.load_state_dict(ckpt.get("model", ckpt))
-                self._model.eval()
-                self._model_type = "custom_arcface"
-                self.EMBEDDING_SIZE = 512
-                logger.info("  Custom ArcFace (best.pth) loaded")
-                return
-        except Exception as e:
-            logger.warning(f"  Custom ArcFace failed: {e} - trying DeepFace")
-
-        # Fallback: DeepFace ArcFace.
-        try:
-            from deepface import DeepFace
-
-            DeepFace.represent(
-                np.zeros((224, 224, 3), dtype=np.uint8),
-                model_name="ArcFace",
-                enforce_detection=False,
-            )
-            self._model = "deepface"
-            self.EMBEDDING_SIZE = 512
-            logger.info("  DeepFace ArcFace loaded")
+            checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+            config = checkpoint.get("config", {}).get("model", {}) if isinstance(checkpoint, dict) else {}
+            backbone = config.get("backbone", "resnet50")
+            embedding_size = config.get("embedding_size", self.EMBEDDING_SIZE)
+            self._model = FaceEmbeddingNet(backbone, embedding_size, pretrained=False)
+            self._model.load_state_dict(checkpoint.get("model", checkpoint))
+            self._model.eval()
+            self._model_type = "custom_arcface"
+            self.EMBEDDING_SIZE = embedding_size
+            logger.info("  Custom ArcFace checkpoint loaded")
             return
         except Exception as e:
-            logger.warning(f"  DeepFace unavailable: {e} - mock mode")
-            self._model = None
+            raise RuntimeError(f"Custom ArcFace could not load: {e}") from e
 
     def extract(self, face_image: np.ndarray) -> np.ndarray:
         # Custom trained model.
@@ -132,26 +111,7 @@ class EmbeddingExtractor:
             except Exception as e:
                 logger.warning(f"Custom model extract error: {e}")
 
-        # DeepFace
-        if self._model == "deepface":
-            try:
-                from deepface import DeepFace
-
-                result = DeepFace.represent(
-                    face_image,
-                    model_name="ArcFace",
-                    enforce_detection=False,
-                    detector_backend="skip",
-                )
-                emb = np.array(result[0]["embedding"], dtype=np.float32)
-                return emb / (np.linalg.norm(emb) + 1e-10)
-            except Exception as e:
-                logger.warning(f"DeepFace error: {e}")
-
-        # Mock fallback
-        seed = int(np.sum(face_image.astype(np.float32)) % (2**31))
-        v = np.random.RandomState(seed).randn(self.EMBEDDING_SIZE).astype(np.float32)
-        return v / (np.linalg.norm(v) + 1e-10)
+        raise RuntimeError("Face embedding model is not loaded")
 
 
 class SimilarityMatcher:

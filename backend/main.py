@@ -4,6 +4,7 @@ Production-ready for Google Cloud Run
 """
 
 import logging, os
+import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,8 +25,18 @@ async def lifespan(app: FastAPI):
 
     from models.face_model import FaceRecognitionModel
     app.state.face_model = FaceRecognitionModel()
-    await app.state.face_model.load()
-    logger.info("✅ Face model ready")
+
+    async def _load_face_model():
+        try:
+            await app.state.face_model.load()
+            app.state.face_model_ready = True
+            logger.info("✅ Face model ready")
+        except Exception as e:
+            app.state.face_model_ready = False
+            logger.warning(f"Face model load failed: {e}")
+
+    app.state.face_model_ready = False
+    asyncio.create_task(_load_face_model())
 
     yield
     logger.info("Shutting down")
@@ -70,4 +81,8 @@ async def root():
 
 @app.get("/health")
 async def health():
-    return {"status": "healthy"}
+    ready = getattr(app.state, "face_model_ready", False)
+    return {
+        "status": "healthy" if ready else "starting",
+        "face_model_ready": ready,
+    }

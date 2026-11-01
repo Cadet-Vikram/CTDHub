@@ -46,8 +46,9 @@ async def search_by_face(
         raise HTTPException(status_code=400, detail="Invalid image file")
 
     face_model = getattr(request.app.state, "face_model", None)
-    if face_model is None:
-        raise HTTPException(status_code=503, detail="Face model not ready")
+    face_model_ready = getattr(request.app.state, "face_model_ready", False)
+    if face_model is None or not face_model_ready:
+        raise HTTPException(status_code=503, detail="Face model is still loading")
 
     query_embedding, faces = face_model.process_image(image)
     if query_embedding is None:

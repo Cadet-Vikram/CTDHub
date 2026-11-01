@@ -15,8 +15,6 @@ passlib[bcrypt]==1.7.4
 python-jose[cryptography]==3.3.0
 
 # ── Face Recognition — DeepFace (no build tools / no NVIDIA needed) ───────────
-deepface==0.0.93
-tf-keras==2.18.0
 opencv-python-headless==4.10.0.84
 numpy==1.26.4
 Pillow==11.0.0
@@ -31,3 +29,4 @@ httpx==0.28.0
 tqdm==4.67.1
 
 torch==2.5.1
+torchvision==0.20.1

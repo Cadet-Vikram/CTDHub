@@ -4,6 +4,8 @@ Set DATABASE_URL environment variable on Cloud Run to use PostgreSQL.
 """
 
 import os
+import ssl
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy import Column, String, Integer, Float, DateTime, Boolean, Text, JSON
@@ -17,8 +19,32 @@ if _url.startswith("postgres://"):
 elif _url.startswith("postgresql://") and "+asyncpg" not in _url:
     _url = _url.replace("postgresql://", "postgresql+asyncpg://", 1)
 
-DATABASE_URL = _url
-engine = create_async_engine(DATABASE_URL, echo=False)
+connect_args = {}
+
+if _url.startswith("postgresql+asyncpg://"):
+    url = make_url(_url)
+    query = dict(url.query)
+
+    # asyncpg does not accept libpq-style sslmode in the URL query string.
+    # Cloud Run / Neon works with an SSL context passed via connect_args.
+    if query.get("sslmode") in {"require", "verify-ca", "verify-full"} or ".neon.tech" in url.host or ".supabase.co" in url.host:
+        ssl_context = ssl.create_default_context()
+        connect_args["ssl"] = ssl_context
+
+    query.pop("sslmode", None)
+    query.pop("channel_binding", None)
+    query.pop("ssl", None)
+    query.pop("sslrootcert", None)
+    query.pop("sslcert", None)
+    query.pop("sslkey", None)
+    query.pop("sslpassword", None)
+
+    url = url.set(query=query)
+    DATABASE_URL = str(url)
+else:
+    DATABASE_URL = _url
+
+engine = create_async_engine(DATABASE_URL, echo=False, connect_args=connect_args)
 AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
 

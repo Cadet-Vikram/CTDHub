@@ -67,13 +67,14 @@ async def register_child(
 
         # Extract embedding only for children ≥ 5
         if age >= 5:
-            image = _decode_image(content)
-            if image is not None:
-                face_model = getattr(request.app.state, "face_model", None)
-                if face_model:
-                    embedding, _ = face_model.process_image(image)
-                    if embedding is not None:
-                        embedding_json = face_model.to_json(embedding)
+                image = _decode_image(content)
+                if image is not None:
+                    face_model = getattr(request.app.state, "face_model", None)
+                    face_model_ready = getattr(request.app.state, "face_model_ready", False)
+                    if face_model and face_model_ready:
+                        embedding, _ = face_model.process_image(image)
+                        if embedding is not None:
+                            embedding_json = face_model.to_json(embedding)
 
     child = Child(
         id                 = child_id,
